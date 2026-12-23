@@ -21,7 +21,7 @@ const state = {
   selectedLevel: "",
   searchQuery: "",
   selectedRange: "",
-  sortBy: "pct_asc",
+  sortBy: "pct_desc",
   currentPage: 1,
   pageSize: DEFAULT_PAGE_SIZE,
   searchTimer: null
@@ -73,6 +73,7 @@ function bindElements() {
   els.tabCompare = document.getElementById("summary-tab-compare");
 
   els.tableCount = document.getElementById("summary-table-count");
+  els.sortHint = document.getElementById("summary-sort-hint");
   els.tableHeadRow = document.getElementById("summary-table-head-row");
   els.tableBody = document.getElementById("summary-table-body");
   els.paginationInfo = document.getElementById("summary-pagination-info");
@@ -407,6 +408,18 @@ function buildPpdBreakdown(muridRows, guruRows) {
       guru: summarizeGroup(gRows)
     });
   }
+
+  list.sort((a, b) => {
+    const aHas = a.murid.total > 0;
+    const bHas = b.murid.total > 0;
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    if (b.murid.pct !== a.murid.pct) return b.murid.pct - a.murid.pct;
+    const aGHas = a.guru.total > 0;
+    const bGHas = b.guru.total > 0;
+    if (aGHas !== bGHas) return aGHas ? -1 : 1;
+    if (b.guru.pct !== a.guru.pct) return b.guru.pct - a.guru.pct;
+    return a.label.localeCompare(b.label);
+  });
 
   list.push({
     label: "JPN MELAKA",
@@ -820,13 +833,179 @@ function matchesRangeSingle(row, range) {
   return true;
 }
 
+function getRangeLabel(range) {
+  if (range === "100") return "Capai 100%";
+  if (range === "80plus") return "80% ke atas";
+  if (range === "50to79") return "50% – 79.99%";
+  if (range === "below50") return "Bawah 50%";
+  if (range === "gap30") return "Jurang G - M ≥ 30%";
+  return "Semua Julat";
+}
+
+function getRecommendedSort(mode, range) {
+  if (range === "gap30") return "gap_desc";
+  if (range === "50to79" || range === "below50") return "pct_asc";
+  if (range === "100" || range === "80plus") return "pct_desc";
+  if (mode === "compare") return "gap_desc";
+  return "pct_desc";
+}
+
+function applyRecommendedSort() {
+  state.sortBy = getRecommendedSort(state.activeMode, state.selectedRange);
+  if (els.sortSelect) {
+    els.sortSelect.value = state.sortBy;
+  }
+}
+
+function getSortContextMeta() {
+  const baseCls = "px-4 py-2 border-b text-xs font-medium";
+  const isHighAchievement = state.selectedRange === "100" || state.selectedRange === "80plus";
+
+  if (state.activeMode === "compare") {
+    if (state.sortBy === "gap_desc") {
+      const title = state.selectedRange === "gap30"
+        ? "⚠️ PADANAN JURANG GURU & MURID (≥ 30%) — KEUTAMAAN PENYELARASAN"
+        : (state.selectedRange === "below50"
+          ? "⚠️ PADANAN GURU & MURID (MURID < 50%) — KEUTAMAAN PENYELARASAN"
+          : "📊 PADANAN GURU & MURID (Jurang Terbesar → Terkecil)");
+      return {
+        hintText: "Susunan: Jurang Terbesar (Guru − Murid) dahulu — keutamaan penyelarasan penggunaan murid • Data sebahagian diletakkan di bawah",
+        hintClass: `${baseCls} border-amber-200 bg-amber-50 text-amber-800`,
+        orderLabel: "Jurang Terbesar (G − M) → Terkecil",
+        reportSectionTitle: title,
+        reportSectionNote: "Nota: Disusun daripada jurang tertinggi bagi mengenal pasti sekolah yang memerlukan penyelarasan segera, bukan kedudukan pencapaian."
+      };
+    }
+    if (state.sortBy === "pct_desc") {
+      const title = state.selectedRange === "100"
+        ? "🏆 PADANAN SEKOLAH CAPAI 100% (GURU & MURID)"
+        : (state.selectedRange === "80plus"
+          ? "🌟 PADANAN GURU & MURID (MURID ≥ 80%)"
+          : (state.selectedRange === "below50"
+            ? "⚠️ PADANAN GURU & MURID (MURID < 50%) — KEUTAMAAN INTERVENSI"
+            : "📊 PADANAN GURU & MURID (Peratus Murid Tertinggi → Terendah)"));
+      return {
+        hintText: "Susunan: Peratus Murid Tertinggi ke Terendah (Pencapaian) • Data sebahagian diletakkan di bawah",
+        hintClass: isHighAchievement
+          ? `${baseCls} border-emerald-200 bg-emerald-50 text-emerald-800`
+          : `${baseCls} border-slate-200 bg-indigo-50/50 text-indigo-800`,
+        orderLabel: "Peratus Murid Tertinggi → Terendah",
+        reportSectionTitle: title,
+        reportSectionNote: state.selectedRange === "below50"
+          ? "Nota: Semua sekolah dalam senarai ini mempunyai peratus murid di bawah 50% bagi tindakan susulan."
+          : ""
+      };
+    }
+    if (state.sortBy === "name_asc") {
+      return {
+        hintText: "Susunan: Abjad Nama Sekolah (A–Z)",
+        hintClass: `${baseCls} border-slate-200 bg-slate-100 text-slate-700`,
+        orderLabel: "Abjad Nama Sekolah (A–Z)",
+        reportSectionTitle: "📋 PADANAN GURU & MURID (Susunan Nama Sekolah A–Z)",
+        reportSectionNote: ""
+      };
+    }
+    if (isHighAchievement) {
+      return {
+        hintText: "Susunan: Peratus Murid Terendah ke Tertinggi dalam julat pencapaian terpilih • Data sebahagian diletakkan di bawah",
+        hintClass: `${baseCls} border-emerald-200 bg-emerald-50 text-emerald-800`,
+        orderLabel: "Dalam Julat Pencapaian: Terendah → Tertinggi",
+        reportSectionTitle: state.selectedRange === "100"
+          ? "🏆 PADANAN SEKOLAH CAPAI 100% (GURU & MURID)"
+          : "🌟 PADANAN GURU & MURID (MURID ≥ 80%)",
+        reportSectionNote: ""
+      };
+    }
+    return {
+      hintText: "Susunan: Peratus Murid Terendah ke Tertinggi — Keutamaan Intervensi (bukan kedudukan pencapaian) • Data sebahagian diletakkan di bawah",
+      hintClass: `${baseCls} border-rose-200 bg-rose-50 text-rose-800`,
+      orderLabel: "Keutamaan Intervensi: Peratus Murid Terendah → Tertinggi",
+      reportSectionTitle: state.selectedRange === "below50"
+        ? "⚠️ PADANAN GURU & MURID (MURID < 50%) — KEUTAMAAN INTERVENSI"
+        : "⚠️ PADANAN GURU & MURID — KEUTAMAAN INTERVENSI",
+      reportSectionNote: "Nota: Disusun daripada peratus murid terendah dahulu bagi keutamaan tindakan susulan / intervensi, bukan kedudukan pencapaian."
+    };
+  }
+
+  const roleLabel = state.activeMode === "guru" ? "GURU" : "MURID";
+  let title = `📋 SENARAI SEKOLAH ${roleLabel}`;
+  if (state.selectedRange === "100") {
+    title = `🏆 SEKOLAH ${roleLabel} CAPAI 100%`;
+  } else if (state.selectedRange === "80plus") {
+    title = `🌟 SEKOLAH ${roleLabel} ≥ 80%`;
+  } else if (state.selectedRange === "50to79") {
+    title = `📌 SEKOLAH ${roleLabel} 50% – 79.99%`;
+  } else if (state.selectedRange === "below50") {
+    title = `⚠️ SEKOLAH ${roleLabel} < 50% — KEUTAMAAN INTERVENSI`;
+  } else if (state.sortBy === "pct_asc") {
+    title = `⚠️ SENARAI SEKOLAH ${roleLabel} — KEUTAMAAN INTERVENSI`;
+  } else if (state.sortBy === "gap_desc") {
+    title = `⚠️ SENARAI SEKOLAH ${roleLabel} — FOKUS BELUM AKTIF TERBESAR`;
+  }
+
+  if (state.sortBy === "pct_desc") {
+    return {
+      hintText: "Susunan: Peratus Tertinggi ke Terendah (Pencapaian) • Sekolah tiada data diletakkan di bawah",
+      hintClass: isHighAchievement
+        ? `${baseCls} border-emerald-200 bg-emerald-50 text-emerald-800`
+        : `${baseCls} border-slate-200 bg-indigo-50/50 text-indigo-800`,
+      orderLabel: "Peratus Tertinggi → Terendah",
+      reportSectionTitle: title,
+      reportSectionNote: state.selectedRange === "below50"
+        ? "Nota: Semua sekolah dalam senarai ini berada di bawah 50% untuk tindakan susulan (dipaparkan tertinggi ke terendah dalam julat)."
+        : ""
+    };
+  }
+  if (state.sortBy === "gap_desc") {
+    return {
+      hintText: "Susunan: Bilangan Belum Aktif Terbesar dahulu — Keutamaan Intervensi Impak Tinggi • Sekolah tiada data diletakkan di bawah",
+      hintClass: `${baseCls} border-amber-200 bg-amber-50 text-amber-800`,
+      orderLabel: "Belum Aktif Terbesar → Terkecil",
+      reportSectionTitle: title,
+      reportSectionNote: "Nota: Disusun mengikut bilangan pengguna belum aktif tertinggi dahulu bagi memfokuskan tindakan susulan berimpak besar."
+    };
+  }
+  if (state.sortBy === "name_asc") {
+    return {
+      hintText: "Susunan: Abjad Nama Sekolah (A–Z)",
+      hintClass: `${baseCls} border-slate-200 bg-slate-100 text-slate-700`,
+      orderLabel: "Abjad Nama Sekolah (A–Z)",
+      reportSectionTitle: `${title} (A–Z)`,
+      reportSectionNote: ""
+    };
+  }
+  if (isHighAchievement) {
+    return {
+      hintText: "Susunan: Peratus Terendah ke Tertinggi dalam julat pencapaian terpilih • Sekolah tiada data diletakkan di bawah",
+      hintClass: `${baseCls} border-emerald-200 bg-emerald-50 text-emerald-800`,
+      orderLabel: "Dalam Julat Pencapaian: Terendah → Tertinggi",
+      reportSectionTitle: title,
+      reportSectionNote: ""
+    };
+  }
+  return {
+    hintText: "Susunan: Peratus Terendah ke Tertinggi — Keutamaan Intervensi (bukan kedudukan pencapaian) • Sekolah tiada data diletakkan di bawah",
+    hintClass: `${baseCls} border-rose-200 bg-rose-50 text-rose-800`,
+    orderLabel: "Keutamaan Intervensi: Terendah → Tertinggi",
+    reportSectionTitle: title,
+    reportSectionNote: "Nota: Disusun daripada peratus terendah dahulu bagi keutamaan tindakan susulan / intervensi, bukan kedudukan pencapaian."
+  };
+}
+
+function renderSortHint() {
+  if (!els.sortHint) return;
+  const ctx = getSortContextMeta();
+  els.sortHint.className = ctx.hintClass;
+  els.sortHint.textContent = ctx.hintText;
+}
+
 function matchesRangeCompare(row, range) {
   if (!range) return true;
   if (range === "gap30") {
     return row.diff !== null && row.diff >= 30;
   }
   if (row.muridPct === null) return false;
-  if (range === "100") return row.muridPct >= 100 && (row.guruPct === null || row.guruPct >= 100);
+  if (range === "100") return row.guruPct !== null && row.muridPct >= 100 && row.guruPct >= 100;
   if (range === "80plus") return row.muridPct >= 80;
   if (range === "50to79") return row.muridPct >= 50 && row.muridPct < 80;
   if (range === "below50") return row.muridPct < 50;
@@ -855,36 +1034,46 @@ function filterAndSortSchools() {
   if (state.activeMode === "compare") {
     filtered.sort((a, b) => {
       if (state.sortBy === "pct_desc") {
-        const va = a.muridPct ?? -1;
-        const vb = b.muridPct ?? -1;
-        if (vb !== va) return vb - va;
+        const aHas = a.muridPct !== null;
+        const bHas = b.muridPct !== null;
+        if (aHas !== bHas) return aHas ? -1 : 1;
+        if (aHas && b.muridPct !== a.muridPct) return b.muridPct - a.muridPct;
         return a.nama_sekolah.localeCompare(b.nama_sekolah);
       }
       if (state.sortBy === "gap_desc") {
-        const da = a.diff ?? -999;
-        const db = b.diff ?? -999;
-        if (db !== da) return db - da;
-        return b.muridGap - a.muridGap;
+        const aHas = a.diff !== null;
+        const bHas = b.diff !== null;
+        if (aHas !== bHas) return aHas ? -1 : 1;
+        if (aHas && b.diff !== a.diff) return b.diff - a.diff;
+        if (b.muridGap !== a.muridGap) return b.muridGap - a.muridGap;
+        return a.nama_sekolah.localeCompare(b.nama_sekolah);
       }
       if (state.sortBy === "name_asc") {
         return a.nama_sekolah.localeCompare(b.nama_sekolah);
       }
-      const va = a.muridPct ?? 999;
-      const vb = b.muridPct ?? 999;
-      if (va !== vb) return va - vb;
+      const aHas = a.muridPct !== null;
+      const bHas = b.muridPct !== null;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      if (aHas && a.muridPct !== b.muridPct) return a.muridPct - b.muridPct;
+      if (b.muridGap !== a.muridGap) return b.muridGap - a.muridGap;
       return a.nama_sekolah.localeCompare(b.nama_sekolah);
     });
   } else {
     filtered.sort((a, b) => {
+      if (state.sortBy === "name_asc") {
+        return a.nama_sekolah.localeCompare(b.nama_sekolah);
+      }
+      const aHasData = a.total_pengguna > 0;
+      const bHasData = b.total_pengguna > 0;
+      if (aHasData !== bHasData) return aHasData ? -1 : 1;
       if (state.sortBy === "pct_desc") {
         if (b.pct !== a.pct) return b.pct - a.pct;
+        if (b.total_pengguna !== a.total_pengguna) return b.total_pengguna - a.total_pengguna;
         return a.nama_sekolah.localeCompare(b.nama_sekolah);
       }
       if (state.sortBy === "gap_desc") {
         if (b.belum_aktif !== a.belum_aktif) return b.belum_aktif - a.belum_aktif;
-        return a.pct - b.pct;
-      }
-      if (state.sortBy === "name_asc") {
+        if (a.pct !== b.pct) return a.pct - b.pct;
         return a.nama_sekolah.localeCompare(b.nama_sekolah);
       }
       if (a.pct !== b.pct) return a.pct - b.pct;
@@ -1069,7 +1258,15 @@ function renderSchoolsTable() {
       tr.appendChild(tdDiff);
       tr.appendChild(tdStatus);
     } else {
-      const tone = getToneClasses(row.pct);
+      const hasData = row.total_pengguna > 0;
+      const tone = hasData
+        ? getToneClasses(row.pct)
+        : {
+          text: "text-slate-600",
+          bg: "bg-slate-100",
+          border: "border-slate-200",
+          bar: "bg-slate-300"
+        };
 
       const tdAct = document.createElement("td");
       tdAct.className = "py-3 px-4 text-right text-xs font-semibold text-slate-800 whitespace-nowrap";
@@ -1080,9 +1277,11 @@ function renderSchoolsTable() {
       tdTot.textContent = formatNumber(row.total_pengguna);
 
       const tdGap = document.createElement("td");
-      tdGap.className = row.belum_aktif > 0
-        ? "py-3 px-4 text-right text-xs font-semibold text-rose-600 whitespace-nowrap"
-        : "py-3 px-4 text-right text-xs font-semibold text-emerald-600 whitespace-nowrap";
+      tdGap.className = !hasData
+        ? "py-3 px-4 text-right text-xs font-medium text-slate-400 whitespace-nowrap"
+        : (row.belum_aktif > 0
+          ? "py-3 px-4 text-right text-xs font-semibold text-rose-600 whitespace-nowrap"
+          : "py-3 px-4 text-right text-xs font-semibold text-emerald-600 whitespace-nowrap");
       tdGap.textContent = formatNumber(row.belum_aktif);
 
       const tdPct = document.createElement("td");
@@ -1093,14 +1292,14 @@ function renderSchoolsTable() {
 
       const pctChip = document.createElement("span");
       pctChip.className = `px-2 py-0.5 rounded-full text-xs font-bold border ${tone.bg} ${tone.text} ${tone.border}`;
-      pctChip.textContent = row.total_pengguna > 0 ? formatPercent(row.pct) : "-";
+      pctChip.textContent = hasData ? formatPercent(row.pct) : "Tiada Data";
       pctRow.appendChild(pctChip);
 
       const track = document.createElement("div");
       track.className = "mt-1 w-full h-1.5 rounded-full bg-slate-100 overflow-hidden";
       const fill = document.createElement("div");
       fill.className = `h-full rounded-full ${tone.bar}`;
-      fill.style.width = `${Math.max(0, Math.min(100, row.pct)).toFixed(2)}%`;
+      fill.style.width = hasData ? `${Math.max(0, Math.min(100, row.pct)).toFixed(2)}%` : "0%";
       track.appendChild(fill);
 
       tdPct.appendChild(pctRow);
@@ -1144,6 +1343,7 @@ function recomputeAndRender() {
   renderScorecards();
   renderPpdBreakdown();
   filterAndSortSchools();
+  renderSortHint();
   renderSchoolsTable();
 }
 
@@ -1164,6 +1364,21 @@ function applyPpdSelection(ppd, dispatchExternal) {
   }
 }
 
+function formatSchoolLine(row, index, includePpd) {
+  const ppdTag = includePpd ? ` [${row.ppd}]` : "";
+  if (state.activeMode === "compare") {
+    const mTxt = row.muridPct !== null ? formatPercent(row.muridPct) : "Tiada Data";
+    const gTxt = row.guruPct !== null ? formatPercent(row.guruPct) : "Tiada Data";
+    const diffTxt = row.diff !== null ? `${row.diff >= 0 ? "+" : ""}${row.diff.toFixed(2)}%` : "-";
+    const statusLabel = getCompareBadge(row).label;
+    return `${index + 1}. ${row.kodsekolah} – ${row.nama_sekolah}${ppdTag} | M: ${mTxt} | G: ${gTxt} | Beza: ${diffTxt} (${statusLabel})`;
+  }
+  if (row.total_pengguna > 0) {
+    return `${index + 1}. ${row.kodsekolah} – ${row.nama_sekolah}${ppdTag} | ${formatPercent(row.pct)} (${formatNumber(row.pengguna_aktif)}/${formatNumber(row.total_pengguna)}, belum: ${formatNumber(row.belum_aktif)})`;
+  }
+  return `${index + 1}. ${row.kodsekolah} – ${row.nama_sekolah}${ppdTag} | Tiada Data (0/0)`;
+}
+
 async function copySummaryReport() {
   if (state.muridRows.length === 0 && state.guruRows.length === 0) {
     showToast("Tiada data rumusan untuk disalin.", "info");
@@ -1171,9 +1386,14 @@ async function copySummaryReport() {
   }
 
   const scope = state.selectedPpd || "JPN MELAKA";
+  const includePpd = !state.selectedPpd;
   const levelLabel = state.selectedLevel === "rendah"
     ? "Sekolah Rendah"
     : (state.selectedLevel === "menengah" ? "Sekolah Menengah" : "Semua Sekolah");
+  const modeLabel = state.activeMode === "compare"
+    ? "Padanan Jurang (Guru & Murid)"
+    : (state.activeMode === "guru" ? "Guru" : "Murid");
+  const ctx = getSortContextMeta();
 
   const inScope = (rows) => (state.selectedPpd ? rows.filter((r) => r.ppd === state.selectedPpd) : rows);
   const mSum = summarizeGroup(inScope(state.muridRows));
@@ -1185,6 +1405,11 @@ async function copySummaryReport() {
   if (state.selectedRuang || state.allRuang.length > 0) {
     lines.push(`🧩 Ruang: ${state.selectedRuang || state.allRuang.join(", ")}`);
   }
+  lines.push(`📑 Paparan Jadual: ${modeLabel} | Julat: ${getRangeLabel(state.selectedRange)}`);
+  if (state.searchQuery.trim()) {
+    lines.push(`🔎 Carian: ${state.searchQuery.trim()}`);
+  }
+  lines.push(`↕️ Susunan: ${ctx.orderLabel}`);
   const ts = state.meta ? formatUpdatedAt(state.meta.updated_at) : "";
   if (ts) {
     lines.push(`🕒 Kemaskini: ${ts}`);
@@ -1195,26 +1420,27 @@ async function copySummaryReport() {
   lines.push(`👩‍🏫 GURU: ${formatPercent(gSum.pct)} (${formatNumber(gSum.active)} / ${formatNumber(gSum.total)})`);
   lines.push(`• Belum Aktif: ${formatNumber(gSum.gap)} | Capai 100%: ${formatNumber(gSum.fullCount)}/${formatNumber(gSum.schools)} | <50%: ${formatNumber(gSum.lowCount)}`);
 
-  if (!state.selectedPpd && state.ppdBreakdown.length > 1) {
+  if (includePpd && state.ppdBreakdown.length > 1) {
     lines.push("━━━━━━━━━━━━━━━━━━");
-    lines.push("📍 PECAHAN MENGIKUT DAERAH:");
+    lines.push("📍 PECAHAN MENGIKUT DAERAH (Tertinggi → Terendah Murid %):");
     for (let i = 0; i < state.ppdBreakdown.length; i++) {
       const b = state.ppdBreakdown[i];
       if (b.isStateTotal) continue;
       lines.push(`• ${b.label}: Murid ${formatPercent(b.murid.pct)} (${formatNumber(b.murid.active)}/${formatNumber(b.murid.total)}) | Guru ${formatPercent(b.guru.pct)} (${formatNumber(b.guru.active)}/${formatNumber(b.guru.total)})`);
     }
+  }
+
+  lines.push("━━━━━━━━━━━━━━━━━━");
+  lines.push(ctx.reportSectionTitle);
+  lines.push(`📌 Jumlah Dipaparkan: ${formatNumber(state.filteredRows.length)} buah sekolah`);
+  if (ctx.reportSectionNote) {
+    lines.push(ctx.reportSectionNote);
+  }
+  if (state.filteredRows.length === 0) {
+    lines.push("Tiada padanan sekolah bagi kriteria tapisan semasa.");
   } else {
-    const lowSchools = inScope(state.muridRows)
-      .filter((r) => r.total_pengguna > 0 && r.pct < 50)
-      .sort((a, b) => a.pct - b.pct)
-      .slice(0, 10);
-    if (lowSchools.length > 0) {
-      lines.push("━━━━━━━━━━━━━━━━━━");
-      lines.push(`⚠️ SEKOLAH MURID < 50% (TERATAS ${lowSchools.length}):`);
-      for (let i = 0; i < lowSchools.length; i++) {
-        const s = lowSchools[i];
-        lines.push(`${i + 1}. ${s.kodsekolah} – ${s.nama_sekolah} (${formatPercent(s.pct)}, belum: ${formatNumber(s.belum_aktif)})`);
-      }
+    for (let i = 0; i < state.filteredRows.length; i++) {
+      lines.push(formatSchoolLine(state.filteredRows[i], i, includePpd));
     }
   }
 
@@ -1223,7 +1449,7 @@ async function copySummaryReport() {
 
   try {
     await writeToClipboard(lines.join("\n"));
-    showToast(`Rumusan ${scope} berjaya disalin.`, "success");
+    showToast(`Rumusan ${scope} bersama ${formatNumber(state.filteredRows.length)} sekolah berjaya disalin.`, "success");
   } catch (_) {
     showToast("Gagal menyalin rumusan ke papan keratan.", "error");
   }
@@ -1236,24 +1462,27 @@ async function copyFilteredSchools() {
   }
 
   const scope = state.selectedPpd || "JPN MELAKA";
-  const label = state.activeMode === "compare"
-    ? "PADANAN GURU & MURID"
-    : (state.activeMode === "guru" ? "GURU" : "MURID");
+  const includePpd = !state.selectedPpd;
+  const ctx = getSortContextMeta();
+  const levelLabel = state.selectedLevel === "rendah"
+    ? "Sekolah Rendah"
+    : (state.selectedLevel === "menengah" ? "Sekolah Menengah" : "Semua Sekolah");
 
   const lines = [];
-  lines.push(`📋 SENARAI SEKOLAH AI TOOLS (${label}) — ${scope}`);
+  lines.push(`${ctx.reportSectionTitle} — ${scope}`);
+  lines.push(`🏫 Peringkat: ${levelLabel} | Julat: ${getRangeLabel(state.selectedRange)}`);
+  if (state.searchQuery.trim()) {
+    lines.push(`🔎 Carian: ${state.searchQuery.trim()}`);
+  }
+  lines.push(`↕️ Susunan: ${ctx.orderLabel}`);
   lines.push(`📌 Jumlah: ${formatNumber(state.filteredRows.length)} buah sekolah`);
+  if (ctx.reportSectionNote) {
+    lines.push(ctx.reportSectionNote);
+  }
   lines.push("━━━━━━━━━━━━━━━━━━");
 
   for (let i = 0; i < state.filteredRows.length; i++) {
-    const row = state.filteredRows[i];
-    if (state.activeMode === "compare") {
-      const mTxt = row.muridPct !== null ? formatPercent(row.muridPct) : "-";
-      const gTxt = row.guruPct !== null ? formatPercent(row.guruPct) : "-";
-      lines.push(`${i + 1}. ${row.kodsekolah} – ${row.nama_sekolah} | M: ${mTxt} | G: ${gTxt}`);
-    } else {
-      lines.push(`${i + 1}. ${row.kodsekolah} – ${row.nama_sekolah} | ${formatPercent(row.pct)} (${formatNumber(row.pengguna_aktif)}/${formatNumber(row.total_pengguna)}, belum: ${formatNumber(row.belum_aktif)})`);
-    }
+    lines.push(formatSchoolLine(state.filteredRows[i], i, includePpd));
   }
 
   try {
@@ -1309,8 +1538,14 @@ function bindEvents() {
   if (els.filterRange) {
     els.filterRange.addEventListener("change", () => {
       state.selectedRange = els.filterRange.value;
+      if (state.selectedRange === "gap30" && state.activeMode !== "compare") {
+        state.activeMode = "compare";
+        updateSubTabButtons();
+      }
+      applyRecommendedSort();
       state.currentPage = 1;
       filterAndSortSchools();
+      renderSortHint();
       renderSchoolsTable();
     });
   }
@@ -1320,6 +1555,7 @@ function bindEvents() {
       state.sortBy = els.sortSelect.value;
       state.currentPage = 1;
       filterAndSortSchools();
+      renderSortHint();
       renderSchoolsTable();
     });
   }
@@ -1329,9 +1565,15 @@ function bindEvents() {
     el.addEventListener("click", () => {
       if (state.activeMode === mode) return;
       state.activeMode = mode;
+      if (mode !== "compare" && state.selectedRange === "gap30") {
+        state.selectedRange = "";
+        if (els.filterRange) els.filterRange.value = "";
+      }
+      applyRecommendedSort();
       state.currentPage = 1;
       updateSubTabButtons();
       filterAndSortSchools();
+      renderSortHint();
       renderSchoolsTable();
     });
   };
@@ -1346,12 +1588,11 @@ function bindEvents() {
       state.selectedLevel = "";
       state.searchQuery = "";
       state.selectedRange = "";
-      state.sortBy = "pct_asc";
       if (els.filterRuang) els.filterRuang.value = "";
       if (els.filterLevel) els.filterLevel.value = "";
       if (els.searchInput) els.searchInput.value = "";
       if (els.filterRange) els.filterRange.value = "";
-      if (els.sortSelect) els.sortSelect.value = "pct_asc";
+      applyRecommendedSort();
       applyPpdSelection("", true);
     });
   }
