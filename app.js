@@ -40,6 +40,14 @@
   const elPageIndicator = document.getElementById("page-indicator");
   const elToastContainer = document.getElementById("toast-container");
 
+  const elTabMainPemakluman = document.getElementById("tab-main-pemakluman");
+  const elTabMainSummary = document.getElementById("tab-main-summary");
+  const elPanelPemakluman = document.getElementById("panel-pemakluman");
+  const elSectionSummary = document.getElementById("section-summary");
+
+  const SUMMARY_CACHE_KEY = "aitools_summary_cache";
+  let activeMainTab = "pemakluman";
+
   async function getGasEndpointUrl() {
     if (window.ENV_READY) {
       await window.ENV_READY;
@@ -201,6 +209,49 @@
     };
   }
 
+  function publishSummaryData(payload) {
+    const safePayload = payload && typeof payload === "object" ? payload : {};
+    const normalized = {
+      murid: Array.isArray(safePayload.murid) ? safePayload.murid : [],
+      guru: Array.isArray(safePayload.guru) ? safePayload.guru : [],
+      meta: safePayload.meta && typeof safePayload.meta === "object" ? safePayload.meta : null
+    };
+
+    if (window.AiToolsSummary && typeof window.AiToolsSummary.setData === "function") {
+      window.AiToolsSummary.setData(normalized);
+    } else {
+      window.__AITOOLS_PENDING_SUMMARY__ = normalized;
+      window.dispatchEvent(new CustomEvent("aitools:summary-data", { detail: normalized }));
+    }
+  }
+
+  function switchMainTab(tabName) {
+    const nextTab = tabName === "summary" ? "summary" : "pemakluman";
+    activeMainTab = nextTab;
+    const isSummary = nextTab === "summary";
+
+    const activeCls = "min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-bold bg-indigo-600 text-white shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500";
+    const inactiveCls = "min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 hover:text-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500";
+
+    if (elPanelPemakluman) {
+      elPanelPemakluman.classList.toggle("hidden", isSummary);
+    }
+    if (elSectionSummary) {
+      elSectionSummary.classList.toggle("hidden", !isSummary);
+    }
+    if (elTabMainPemakluman) {
+      elTabMainPemakluman.setAttribute("aria-selected", isSummary ? "false" : "true");
+      elTabMainPemakluman.className = isSummary ? inactiveCls : activeCls;
+    }
+    if (elTabMainSummary) {
+      elTabMainSummary.setAttribute("aria-selected", isSummary ? "true" : "false");
+      elTabMainSummary.className = isSummary ? activeCls : inactiveCls;
+    }
+    if (isSummary && window.AiToolsSummary && typeof window.AiToolsSummary.refreshLayout === "function") {
+      window.AiToolsSummary.refreshLayout();
+    }
+  }
+
   async function fetchData(forceRemote = false) {
     if (window.ENV_READY) {
       await window.ENV_READY;
@@ -208,9 +259,15 @@
     setSyncStatus("syncing", "Menyegerak data...");
 
     if (!forceRemote && window.IDBCache) {
-      const cached = await window.IDBCache.get("teachers_data_cache");
+      const [cached, summaryCached] = await Promise.all([
+        window.IDBCache.get("teachers_data_cache"),
+        window.IDBCache.get(SUMMARY_CACHE_KEY)
+      ]);
       if (cached && cached.data && Array.isArray(cached.data)) {
         allData = cached.data;
+        if (summaryCached && summaryCached.data && typeof summaryCached.data === "object") {
+          publishSummaryData(summaryCached.data);
+        }
         updateSchoolDatalist();
         updateScorecards();
         if (currentViewMode === "schools") {
@@ -219,7 +276,7 @@
           applyFilters();
         }
         setSyncStatus("ready", "Data Tempatan");
-        if (cached.isStale) {
+        if (cached.isStale || !summaryCached || summaryCached.isStale) {
           fetchFromNetwork();
         }
         return;
@@ -251,8 +308,20 @@
 
       if (result.status === "success" && Array.isArray(result.data)) {
         allData = result.data;
+        const hasSummaryPayload = Array.isArray(result.murid) || Array.isArray(result.guru);
+        const summaryPayload = {
+          murid: Array.isArray(result.murid) ? result.murid : [],
+          guru: Array.isArray(result.guru) ? result.guru : [],
+          meta: result.meta && typeof result.meta === "object" ? result.meta : null
+        };
         if (window.IDBCache) {
           await window.IDBCache.set("teachers_data_cache", allData);
+          if (hasSummaryPayload) {
+            await window.IDBCache.set(SUMMARY_CACHE_KEY, summaryPayload);
+          }
+        }
+        if (hasSummaryPayload) {
+          publishSummaryData(summaryPayload);
         }
         updateSchoolDatalist();
         updateScorecards();
@@ -268,9 +337,15 @@
       }
     } catch (_) {
       if (window.IDBCache) {
-        const cached = await window.IDBCache.get("teachers_data_cache");
+        const [cached, summaryCached] = await Promise.all([
+          window.IDBCache.get("teachers_data_cache"),
+          window.IDBCache.get(SUMMARY_CACHE_KEY)
+        ]);
         if (cached && cached.data && Array.isArray(cached.data) && allData.length === 0) {
           allData = cached.data;
+          if (summaryCached && summaryCached.data && typeof summaryCached.data === "object") {
+            publishSummaryData(summaryCached.data);
+          }
           updateSchoolDatalist();
           updateScorecards();
           if (currentViewMode === "schools") {
@@ -715,8 +790,13 @@
 
     if (c.length >= 2) {
       const secondChar = c.charAt(1);
-      if (secondChar === "E" || secondChar === "F") return true;
-      if (secondChar === "B" || secondChar === "C") return false;
+      const pair = c.slice(1, 3);
+      if (secondChar === "E" || secondChar === "F" || pair === "RA" || pair === "HA" || pair === "KB" || pair === "KA") {
+        return true;
+      }
+      if (pair === "BA" || pair === "BB" || pair === "BC" || pair === "BD" || pair === "BE" || pair === "CT") {
+        return false;
+      }
     }
 
     if (
@@ -728,7 +808,9 @@
       n.includes("KOLEJ") ||
       n.includes("IMTIAZ") ||
       n.includes("VOKASIONAL") ||
-      n.includes("TEKNIK")
+      n.includes("TEKNIK") ||
+      n.includes("ASRAMA PENUH") ||
+      n.includes("TAHFIZ")
     ) {
       return true;
     }
@@ -920,6 +1002,9 @@
 
   if (elFilterPpd) {
     elFilterPpd.addEventListener("change", () => {
+      if (window.AiToolsSummary && typeof window.AiToolsSummary.setPpdFilter === "function") {
+        window.AiToolsSummary.setPpdFilter(elFilterPpd.value);
+      }
       updateSchoolDatalist();
       if (currentViewMode === "schools") {
         showConfirmedSchoolsView();
@@ -972,6 +1057,9 @@
   if (elBtnReset) {
     elBtnReset.addEventListener("click", () => {
       if (elFilterPpd) elFilterPpd.value = "";
+      if (window.AiToolsSummary && typeof window.AiToolsSummary.setPpdFilter === "function") {
+        window.AiToolsSummary.setPpdFilter("");
+      }
       if (elInputSearch) elInputSearch.value = "";
       if (elInputTeacherSearch) elInputTeacherSearch.value = "";
       if (elFilterStatus) elFilterStatus.value = "";
@@ -1025,6 +1113,36 @@
     });
   }
 
+  if (elTabMainPemakluman) {
+    elTabMainPemakluman.addEventListener("click", () => {
+      switchMainTab("pemakluman");
+    });
+  }
+
+  if (elTabMainSummary) {
+    elTabMainSummary.addEventListener("click", () => {
+      switchMainTab("summary");
+    });
+  }
+
+  window.addEventListener("aitools:ppd-change", (event) => {
+    const nextPpd = event && event.detail && typeof event.detail.ppd === "string"
+      ? event.detail.ppd
+      : "";
+    if (elFilterPpd) {
+      const hasOption = Array.from(elFilterPpd.options).some((opt) => opt.value === nextPpd);
+      if (hasOption && elFilterPpd.value !== nextPpd) {
+        elFilterPpd.value = nextPpd;
+        updateSchoolDatalist();
+        if (currentViewMode === "schools") {
+          showConfirmedSchoolsView();
+        } else {
+          applyFilters();
+        }
+      }
+    }
+  });
+
   const SESSION_KEY = "dashboard_session_active";
   let isSessionActive = false;
 
@@ -1037,5 +1155,6 @@
     isSessionActive = false;
   }
 
+  switchMainTab(activeMainTab);
   fetchData(!isSessionActive);
 })();
